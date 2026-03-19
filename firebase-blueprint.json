@@ -1,0 +1,60 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Stores user balance and stats",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "displayName": { "type": "string" },
+        "balance": { "type": "number" },
+        "totalBets": { "type": "number" },
+        "totalWins": { "type": "number" },
+        "riskProfile": { "type": "string", "enum": ["SAFE", "MODERATE", "HIGH"] }
+      },
+      "required": ["uid", "displayName", "balance"]
+    },
+    "Bet": {
+      "title": "Bet",
+      "description": "Stores a single bet in a round",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "displayName": { "type": "string" },
+        "amount": { "type": "number" },
+        "multiplier": { "type": "number" },
+        "winAmount": { "type": "number" },
+        "cashedOut": { "type": "boolean" },
+        "timestamp": { "type": "number" }
+      },
+      "required": ["uid", "amount", "cashedOut"]
+    },
+    "ChatMessage": {
+      "title": "Chat Message",
+      "description": "Stores a chat message",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "displayName": { "type": "string" },
+        "text": { "type": "string" },
+        "timestamp": { "type": "number" },
+        "isAI": { "type": "boolean" }
+      },
+      "required": ["uid", "text", "timestamp"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "UserProfile",
+      "description": "User profiles"
+    },
+    "/rounds/{roundId}/bets/{betId}": {
+      "schema": "Bet",
+      "description": "Bets for a specific round"
+    },
+    "/chat/{messageId}": {
+      "schema": "ChatMessage",
+      "description": "Global chat messages"
+    }
+  }
+}
