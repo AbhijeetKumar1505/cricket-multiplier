@@ -3,7 +3,7 @@
 import React, { createContext, useContext, useState, useCallback, useEffect } from 'react';
 import { playSound } from '@/lib/sounds';
 
-export type GameStatus = 'waiting' | 'running' | 'crashed';
+export type GameStatus = 'waiting' | 'bowling' | 'hitting' | 'result' | 'over_ended' | 'wicket';
 
 export interface Bet {
   userId: string;
@@ -15,28 +15,32 @@ export interface Bet {
 interface GameContextType {
   // Game state
   status: GameStatus;
-  multiplier: number;
-  crashPoint: number;
+  multiplier: number; // Current ball multiplier
+  accumulatedMultiplier: number; // Total multiplier for the over
+  ballsRemaining: number;
+  lastBallResult: number | 'W' | null;
   roundId: string;
-  userStrategy: { avgCashOut: number; totalRounds: number };
   
   // User state
   userId: string;
   balance: number;
+  betAmount: number;
   currentBet: number;
+  bowlerType: 'Fast' | 'Spin' | 'Swing';
   userBetStatus: 'pending' | 'won' | 'lost' | 'cashed_out' | null;
   
   // Actions
   placeBet: (amount: number) => void;
   cashOut: () => void;
-  startGame: () => void;
+  bowlBall: () => void;
   setBetAmount: (amount: number) => void;
   addChatMessage: (message: string) => void;
+  resetOver: () => void;
   
   // Observers
   bets: Bet[];
   chatMessages: { userId: string; username: string; message: string; timestamp: number }[];
-  multiplierHistory: number[];
+  overHistory: (number | 'W')[];
 }
 
 const GameContext = createContext<GameContextType | undefined>(undefined);
@@ -44,24 +48,21 @@ const GameContext = createContext<GameContextType | undefined>(undefined);
 export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [userId, setUserId] = useState('player_guest');
   const [balance, setBalance] = useState(1000);
+  const [betAmount, setBetAmount] = useState(10);
   const [currentBet, setCurrentBet] = useState(0);
   const [status, setStatus] = useState<GameStatus>('waiting');
   const [multiplier, setMultiplier] = useState(1.0);
-  const [crashPoint, setCrashPoint] = useState(0);
+  const [accumulatedMultiplier, setAccumulatedMultiplier] = useState(1.0);
+  const [ballsRemaining, setBallsRemaining] = useState(6);
+  const [lastBallResult, setLastBallResult] = useState<number | 'W' | null>(null);
   const [roundId, setRoundId] = useState('round_0');
   const [userBetStatus, setUserBetStatus] = useState<'pending' | 'won' | 'lost' | 'cashed_out' | null>(null);
   const [bets, setBets] = useState<Bet[]>([]);
   const [chatMessages, setChatMessages] = useState<any[]>([]);
-  const [multiplierHistory, setMultiplierHistory] = useState<number[]>([]);
-  const [userStrategy, setUserStrategy] = useState({ 
-    avgCashOut: 0, 
-    totalRounds: 0,
-    consecutiveWins: 0,
-    riskAppetite: 0.5, // 0 to 1, calculated from bet sizes and cashout points
-    lastBetChange: 0 // -1 (decreased), 0 (same), 1 (increased)
-  });
+  const [overHistory, setOverHistory] = useState<(number | 'W')[]>([]);
+  const [bowlerType, setBowlerType] = useState<'Fast' | 'Spin' | 'Swing'>('Fast');
 
-  // Initialize userId on client side to avoid hydration mismatch
+  // Initialize userId on client side
   useEffect(() => {
     const savedId = localStorage.getItem('cricket_crash_user_id');
     if (savedId) {
@@ -73,165 +74,143 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, []);
 
-  // Generate crash point for this round (provably fair simulation)
-  const generateCrashPoint = useCallback(() => {
-    const rand = Math.random();
+  const resetOver = useCallback(() => {
+    setStatus('waiting');
+    setBallsRemaining(6);
+    setAccumulatedMultiplier(1.0);
+    setOverHistory([]);
+    setLastBallResult(null);
+    setUserBetStatus(null);
+    setCurrentBet(0);
+    setRoundId(`over_${Date.now()}`);
     
-    // 3% house edge (instant crash at 1.00x)
-    if (rand < 0.03) return 1.00;
-    
-    // Standard crash game distribution: 1 / (1 - X)
-    // We use a slightly modified version to ensure a fair but realistic curve
-    const adjustedRand = (rand - 0.03) / 0.97;
-    let crash = 0.99 / (1 - adjustedRand);
-    
-    // Cap at 500x for a more realistic "local" game feel, and ensure min 1.01x
-    crash = Math.min(Math.max(1.01, crash), 500);
-    
-    // Add a bit of jitter to the higher end to make it feel less mathematical
-    if (crash > 10) {
-      crash = crash * (0.95 + Math.random() * 0.1);
-    }
-
-    return parseFloat(crash.toFixed(2));
+    // Rotate bowler
+    const types: ('Fast' | 'Spin' | 'Swing')[] = ['Fast', 'Spin', 'Swing'];
+    setBowlerType(types[Math.floor(Math.random() * types.length)]);
   }, []);
 
-  // Game loop logic
-  const [gameLoopInterval, setGameLoopInterval] = useState<NodeJS.Timeout | null>(null);
+  const bowlBall = useCallback(() => {
+    if (status !== 'waiting' || ballsRemaining === 0) return;
 
-  const startGame = useCallback(() => {
-    if (status !== 'waiting') return;
+    setStatus('bowling');
+    
+    // Simulate bowling time
+    setTimeout(() => {
+      setStatus('hitting');
+      
+      // Simulate hitting time
+      setTimeout(() => {
+        // Generate result with biased probability and realistic behavior
+        const rand = Math.random();
+        let result: number | 'W';
+        
+        // Calculate dynamic probabilities based on over context
+        const consecutiveDots = overHistory.slice(-2).filter(h => h === 0).length;
+        const lastWasBigHit = overHistory.length > 0 && (overHistory[overHistory.length - 1] === 4 || overHistory[overHistory.length - 1] === 6);
+        
+        // Base Wicket Chance: 15% (More balanced)
+        // +5% if under pressure (consecutive dots)
+        // +8% if trying to follow up a big hit (risk)
+        // +3% for Spin bowlers
+        let wicketChance = 0.15;
+        if (consecutiveDots >= 2) wicketChance += 0.05;
+        if (lastWasBigHit) wicketChance += 0.08;
+        if (bowlerType === 'Spin') wicketChance += 0.03;
+        
+        // Cap wicket chance at 35% to keep it exciting but fair
+        wicketChance = Math.min(wicketChance, 0.35);
 
-    // Generate crash point
-    const crash = generateCrashPoint();
-    setCrashPoint(crash);
-
-    // Start game
-    setStatus('running');
-    setMultiplier(1.0);
-    const startTime = Date.now();
-
-    const interval = setInterval(() => {
-      const elapsed = Date.now() - startTime;
-      // Standard exponential growth for crash games
-      const currentMultiplier = Math.pow(1.06, elapsed / 100);
-
-      if (currentMultiplier >= crash) {
-        // Game crashed
-        playSound('crash');
-        setMultiplier(crash);
-        setStatus('crashed');
-        clearInterval(interval);
-        setGameLoopInterval(null);
-
-        // Determine winner/loser
-        setBets(prev => prev.map(bet => 
-          bet.status === 'pending' ? { ...bet, status: 'lost' } : bet
-        ));
-
-        if (userBetStatus === 'pending') {
-          setUserBetStatus('lost');
-          // Update strategy for "lost"
-          setUserStrategy(prev => ({
-            ...prev,
-            totalRounds: prev.totalRounds + 1,
-            avgCashOut: (prev.avgCashOut * prev.totalRounds + 0) / (prev.totalRounds + 1),
-            consecutiveWins: 0,
-            riskAppetite: Math.max(0, prev.riskAppetite - 0.05)
-          }));
+        if (rand < wicketChance) {
+          result = 'W';
+        } else {
+          // Adjust remaining probability for runs
+          const runRand = Math.random();
+          // Improved run distribution
+          if (runRand < 0.30) result = 0;      // Dot ball (30% of non-wickets)
+          else if (runRand < 0.70) result = 1; // Single (40% of non-wickets)
+          else if (runRand < 0.85) result = 2; // Double (15% of non-wickets)
+          else if (runRand < 0.95) result = 4; // Boundary (10% of non-wickets)
+          else result = 6;                     // Maximum (5% of non-wickets)
         }
 
-        setMultiplierHistory(prev => [crash, ...prev].slice(0, 10));
+        setLastBallResult(result);
+        setStatus('result');
         
-        // Reset to waiting after a delay
-        setTimeout(() => {
-          setStatus('waiting');
-          setRoundId(`round_${Date.now()}`);
-          setBets([]);
-          setUserBetStatus(null);
-          setMultiplier(1.0);
-        }, 4000);
-      } else {
-        setMultiplier(parseFloat(currentMultiplier.toFixed(2)));
-      }
-    }, 50);
+        if (result === 'W') {
+          playSound('crash');
+          setAccumulatedMultiplier(0);
+          setUserBetStatus('lost');
+          setOverHistory(prev => [...prev, 'W']);
+          
+          setTimeout(() => {
+            setStatus('wicket');
+            setTimeout(resetOver, 3000);
+          }, 2000);
+        } else {
+          playSound('multiplier');
+          // Multiplier logic: 0 runs = 0.95x (slight decay), 1 = 1.2x, 2 = 1.6x, 4 = 3.0x, 6 = 5.0x
+          // This feels more rewarding while still having a slight house edge on dots.
+          const multipliers: Record<number, number> = {
+            0: 0.95,
+            1: 1.2,
+            2: 1.6,
+            4: 3.0,
+            6: 5.0
+          };
+          
+          const ballMultiplier = multipliers[result as number];
+          setAccumulatedMultiplier(prev => parseFloat((prev * ballMultiplier).toFixed(2)));
+          
+          setOverHistory(prev => [...prev, result as number]);
+          setBallsRemaining(prev => prev - 1);
 
-    setGameLoopInterval(interval);
-  }, [status, generateCrashPoint, userBetStatus]);
-
-  // Cleanup on unmount
-  useEffect(() => {
-    return () => {
-      if (gameLoopInterval) clearInterval(gameLoopInterval);
-    };
-  }, [gameLoopInterval]);
+          setTimeout(() => {
+            if (ballsRemaining <= 1) {
+              setStatus('over_ended');
+              setTimeout(resetOver, 3000);
+            } else {
+              setStatus('waiting');
+            }
+          }, 2000);
+        }
+      }, 1000);
+    }, 1500);
+  }, [status, ballsRemaining, overHistory, bowlerType, resetOver]);
 
   const placeBet = useCallback((amount: number) => {
     if (status !== 'waiting' || amount > balance) return;
 
     playSound('bet');
     setBalance(prev => prev - amount);
-    
-    // Track bet change for AI learning
-    setUserStrategy(prev => ({
-      ...prev,
-      lastBetChange: amount > currentBet ? 1 : (amount < currentBet ? -1 : 0),
-      riskAppetite: Math.min(1, prev.riskAppetite + (amount / balance) * 0.1)
-    }));
-    
-    setCurrentBet(amount);
+    setCurrentBet(prev => prev + amount);
     setUserBetStatus('pending');
     
-    // Add to bets list
     setBets(prev => [...prev, {
       userId,
       amount,
       status: 'pending',
     }]);
-
-    // AI players place bets
-    setTimeout(() => {
-      const aiCount = Math.floor(2 + Math.random() * 4);
-      for (let i = 0; i < aiCount; i++) {
-        const aiBet = Math.floor(50 + Math.random() * 500);
-        setBets(prev => [...prev, {
-          userId: `ai_${i}`,
-          amount: aiBet,
-          status: 'pending',
-        }]);
-      }
-    }, 500);
-  }, [status, balance, userId, currentBet]);
+  }, [status, balance, userId]);
 
   const cashOut = useCallback(() => {
-    if (status !== 'running' || userBetStatus !== 'pending' || currentBet === 0) return;
+    if (status !== 'waiting' || userBetStatus !== 'pending' || currentBet === 0) return;
 
+    // Use the accumulatedMultiplier directly for better player feel
+    const finalMultiplier = accumulatedMultiplier;
+    
     playSound('cashout');
-    const winnings = Math.floor(currentBet * multiplier);
+    const winnings = Math.floor(currentBet * finalMultiplier);
     setBalance(prev => prev + winnings);
     setUserBetStatus('cashed_out');
     
-    // Update AI strategy learning
-    setUserStrategy(prev => ({
-      ...prev,
-      totalRounds: prev.totalRounds + 1,
-      avgCashOut: (prev.avgCashOut * prev.totalRounds + multiplier) / (prev.totalRounds + 1),
-      consecutiveWins: prev.consecutiveWins + 1,
-      riskAppetite: Math.min(1, prev.riskAppetite + (multiplier > 2 ? 0.1 : -0.05))
-    }));
-
     setBets(prev => prev.map(bet =>
       bet.userId === userId
-        ? { ...bet, status: 'won', cashOutMultiplier: multiplier }
+        ? { ...bet, status: 'won', cashOutMultiplier: finalMultiplier }
         : bet
     ));
-  }, [status, userBetStatus, currentBet, multiplier, userId]);
 
-  const setBetAmount = (amount: number) => {
-    if (status === 'waiting') {
-      setCurrentBet(Math.min(amount, balance));
-    }
-  };
+    setCurrentBet(0);
+  }, [status, userBetStatus, currentBet, userId, accumulatedMultiplier]);
 
   const addChatMessage = (message: string) => {
     setChatMessages(prev => [...prev.slice(-9), {
@@ -245,22 +224,26 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   return (
     <GameContext.Provider value={{
       status,
-      multiplier,
-      crashPoint,
+      multiplier: typeof lastBallResult === 'number' ? lastBallResult : 0,
+      accumulatedMultiplier,
+      ballsRemaining,
+      lastBallResult,
       roundId,
       userId,
       balance,
+      betAmount,
       currentBet,
+      bowlerType,
       userBetStatus,
-      userStrategy,
       placeBet,
       cashOut,
       setBetAmount,
       addChatMessage,
-      startGame,
+      bowlBall,
+      resetOver,
       bets,
       chatMessages,
-      multiplierHistory,
+      overHistory,
     }}>
       {children}
     </GameContext.Provider>
