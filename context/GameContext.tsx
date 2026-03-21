@@ -94,6 +94,9 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     setStatus('bowling');
     
+    // Dynamic bowling time based on bowler type
+    const bowlingTime = bowlerType === 'Fast' ? 500 : bowlerType === 'Swing' ? 700 : 1000;
+
     // Simulate bowling time
     setTimeout(() => {
       setStatus('hitting');
@@ -137,7 +140,6 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setStatus('result');
         
         if (result === 'W') {
-          playSound('crash');
           setAccumulatedMultiplier(0);
           setUserBetStatus('lost');
           setOverHistory(prev => [...prev, 'W']);
@@ -147,9 +149,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
             setTimeout(resetOver, 3000);
           }, 2000);
         } else {
-          playSound('multiplier');
-          // Multiplier logic: 0 runs = 0.95x (slight decay), 1 = 1.2x, 2 = 1.6x, 4 = 3.0x, 6 = 5.0x
-          // This feels more rewarding while still having a slight house edge on dots.
+          // Sounds are now handled in GameArena for better timing with animations
           const multipliers: Record<number, number> = {
             0: 0.95,
             1: 1.2,
@@ -173,8 +173,8 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
             }
           }, 2000);
         }
-      }, 1000);
-    }, 1500);
+      }, 800);
+    }, bowlingTime);
   }, [status, ballsRemaining, overHistory, bowlerType, resetOver]);
 
   const placeBet = useCallback((amount: number) => {
