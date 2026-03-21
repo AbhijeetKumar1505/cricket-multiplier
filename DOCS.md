@@ -1,6 +1,6 @@
 # Cricket Crash: Technical Documentation 🏏📖
 
-Welcome to the technical deep-dive of **Cricket Crash**. This document explains the architecture, game mechanics, and the AI-driven systems that power the game.
+Welcome to the technical deep-dive of **Cricket Crash**. This document explains the architecture, game mechanics, and the probability models that power the game.
 
 ---
 
@@ -16,60 +16,61 @@ Cricket Crash is built using a modern full-stack React architecture:
 
 ---
 
-## 🧠 The AI Learning Engine
+## 🧠 Probability & Game Mechanics
 
-The core of Cricket Crash is its **Dynamic Difficulty Adjustment (DDA)** system, which uses a heuristic-based AI to learn from player behavior.
+The core of Cricket Crash is a dynamic probability model that simulates the ebb and flow of a cricket over.
 
-### 1. User Strategy Tracking
-The game maintains a `userStrategy` object for each player, tracking:
-- `avgCashOut`: The historical average multiplier where the player cashes out.
-- `totalRounds`: Total number of rounds played.
-- `consecutiveWins`: Current winning streak.
-- `riskAppetite`: A value (0-1) derived from bet sizes relative to balance and cash-out points.
-- `lastBetChange`: Tracks if the player is increasing or decreasing their stakes.
+### 1. Wicket Probability Model
+The chance of a wicket (the "crash") is not static. It adapts based on the current state of the over:
 
-### 2. Crash Point Generation (`generateCrashPoint`)
-The crash point is generated at the start of each round. While it uses `Math.random()`, the **distribution** is shifted by a `learningFactor`:
+- **Base Wicket Chance**: 15% per ball.
+- **Pressure Factor**: If the batsman plays 2 or more consecutive dot balls (0 runs), the wicket chance increases by **+5%**.
+- **Risk Factor**: Following a big hit (4 or 6 runs), the batsman takes more risk to keep the momentum, increasing the wicket chance by **+8%** on the next ball.
+- **Bowler Type**:
+  - **Fast**: Standard speed, base stats.
+  - **Swing**: Moderate speed, base stats.
+  - **Spin**: Slower delivery, but carries a **+3%** higher wicket chance due to trickery.
 
-```typescript
-const difficultyFactor = (winRate > 0.6 ? 0.6 : 1.2) - streakFactor - betChangeFactor + riskFactor;
-const learningFactor = Math.max(0.1, (avgCashOut / 2) * baitFactor * difficultyFactor);
-const rand = Math.random() * learningFactor;
-```
+The total wicket chance is capped at **35%** to ensure the game remains playable while maintaining a house edge.
 
-**How the AI influences the game:**
-- **Winning Streaks**: If you win too much, the `difficultyFactor` drops, making `rand` smaller and increasing the probability of an early crash.
-- **Baiting**: If you always cash out early (e.g., at 1.2x), the `baitFactor` increases the `learningFactor`, making high multipliers more likely to encourage you to stay in longer.
-- **Nerve Test**: Increasing your bet size triggers a `betChangeFactor` that slightly increases the chance of an early crash.
-
----
-
-## 🎨 Visual Engine & Pathing
-
-The visual representation of the cricket ball is not just a simple line; it's a dynamic path influenced by the AI.
-
-### 1. Path Types
-The `GameArena` component chooses a `pathType` based on your `avgCashOut`:
-- **Linear**: Simple straight line (Conservative players).
-- **Curved**: A smooth arc that intensifies over time (Moderate risk-takers).
-- **Erratic**: High-frequency jitter and sudden shifts (High-risk/High-streak players).
-
-### 2. Milestone Generation
-Milestones (1x, 2x, 5x, etc.) are placed in a "constellation" around the center. Their positions are calculated using polar coordinates with AI-driven offsets:
-```typescript
-const distance = 40 + (i * 45) + (Math.random() * 20);
-const offsetAngle = pathType === 'erratic' ? (Math.random() - 0.5) * 1.2 : ...;
-```
+### 2. Run Distribution
+If a wicket does not occur, the run result is calculated using the following distribution:
+- **Dot Ball (0)**: 30%
+- **Single (1)**: 40%
+- **Double (2)**: 15%
+- **Four (4)**: 10%
+- **Six (6)**: 5%
 
 ---
 
-## 🔄 The Game Loop
+## 🔄 Multiplier Logic
 
-The game runs on a 50ms interval loop. The multiplier growth is **exponential**, following this formula:
+The game uses an **Accumulated Multiplier** system. Each ball's result applies a multiplier to your current progress:
 
-$$Multiplier = 1.06^{\frac{elapsed}{100}}$$
+| Result | Multiplier Effect | Description |
+|--------|-------------------|-------------|
+| **6**  | **5.0x**          | Maximum reward for the highest risk. |
+| **4**  | **3.0x**          | Significant boost for a boundary. |
+| **2**  | **1.6x**          | Solid progress. |
+| **1**  | **1.2x**          | Steady accumulation. |
+| **0**  | **0.95x**         | **Decay**: Simulates pressure building. |
+| **W**  | **0.0x**          | **Crash**: All current bets are lost. |
 
-This ensures that as the multiplier grows, the speed of growth increases, heightening the tension and making the decision to cash out more difficult.
+**Example Calculation**:
+1. Start with 1.0x.
+2. Hit a **4**: $1.0 \times 3.0 = 3.0x$
+3. Hit a **1**: $3.0 \times 1.2 = 3.6x$
+4. Play a **Dot**: $3.6 \times 0.95 = 3.42x$
+5. Cash out at **3.42x**.
+
+---
+
+## 🎨 Visual Engine
+
+The game uses **Framer Motion** for a high-fidelity experience:
+- **Stump Physics**: Stumps are animated to fly and rotate when a wicket occurs.
+- **Crowd Flash**: A white overlay flashes on boundaries to simulate camera flashes and crowd excitement.
+- **Dynamic Ball Speed**: The delivery speed of the ball changes based on the `bowlerType` (Fast is quickest, Spin is slowest).
 
 ---
 
@@ -77,15 +78,15 @@ This ensures that as the multiplier grows, the speed of growth increases, height
 
 The game uses a `playSound` utility to trigger audio cues at critical moments:
 - `bet`: When a bet is placed.
-- `multiplier`: When a major milestone (2x, 5x, etc.) is reached.
+- `multiplier`: When runs are scored.
 - `cashout`: When a player successfully cashes out.
-- `crash`: When the round ends.
+- `crash`: When a wicket falls.
 
 ---
 
 ## 🛡️ Provably Fair Simulation
 
-While the AI adjusts the *vibe* and *difficulty*, the game remains a simulation of probability. In a production environment, the `crashPoint` would be derived from a hashed seed provided by the server to ensure the game cannot be manipulated mid-round.
+The game logic is entirely state-driven within the `GameContext`. In a production environment, the random seeds for each delivery would be generated server-side and hashed to ensure the results cannot be predicted or manipulated.
 
 ---
 
